@@ -33,11 +33,27 @@ jobs:
           # point odd-id image links at the second site
           python3 - <<'PY'
           import re
+          # Cloudflare Pages rejects files over 25 MiB. The product pages keep their full
+          # descriptions; the feed copy drops two sentences that repeat on every row
+          # (the "Also comes as ..." line and the made-to-order returns line, which
+          # Merchant Center already has as the account's return policy).
+          also = re.compile(r'\s*Also comes as a classic tee[^.]*\.')
+          ret = re.compile(r"\s*Printed just for you:.*?refund it\.")
           out = []
-          for line in open('feed.tsv', encoding='utf-8'):
-              out.append(re.sub(r'https://popcorn-images\.pages\.dev/img/(\d*[13579])\.jpg', r'https://popcorn-images-2.pages.dev/img/\1.jpg', line))
+          for n, line in enumerate(open('feed.tsv', encoding='utf-8')):
+              line = re.sub(r'https://popcorn-images\.pages\.dev/img/(\d*[13579])\.jpg', r'https://popcorn-images-2.pages.dev/img/\1.jpg', line)
+              if n:
+                  cols = line.rstrip('\n').split('\t')
+                  if len(cols) > 2:
+                      cols[2] = ret.sub('', also.sub('', cols[2])).strip()
+                  line = '\t'.join(cols) + '\n'
+              out.append(line)
           open('site/feed.tsv', 'w', encoding='utf-8').writelines(out)
           PY
+          size=$(stat -c %s site/feed.tsv)
+          echo "site/feed.tsv: $((size/1048576)) MiB, $(wc -l < site/feed.tsv) lines"
+          if [ "$size" -gt 26000000 ]; then echo "::error::feed.tsv is over Cloudflare's 25 MiB file limit; split or shorten the feed"; exit 1; fi
+          if [ "$size" -gt 23000000 ]; then echo "::warning::feed.tsv is $((size/1048576)) MiB, close to Cloudflare's 25 MiB limit"; fi
           grep -c 'popcorn-images-2.pages.dev' site/feed.tsv || true
           printf 'User-agent: *\nAllow: /\n' > site/robots.txt
           cp site/robots.txt site2/robots.txt
