@@ -23,43 +23,69 @@ jobs:
           if [ -f feed.tsv.gz ]; then gunzip -c feed.tsv.gz > feed.tsv; fi
           if [ -f images.txt.gz ]; then gunzip -c images.txt.gz > images.txt; fi
           wc -l feed.tsv images.txt
-      - name: Download images
+      - name: Split feed and plan image sites
         run: |
-          # Cloudflare Pages allows 20,000 files per site, so images are split over two sites:
-          # ids ending in an even digit -> popcorn-images, odd digit -> popcorn-images-2.
-          mkdir -p site/img site2/img
-          cat images.txt | xargs -P 8 -n 2 sh -c 'case "$0" in *[13579]) d=site2;; *) d=site;; esac; curl -sSfL --retry 3 -o "$d/img/$0.jpg" "$1" || echo "FAILED $0"' | tee failed.txt
-          echo "Downloaded $(ls site/img | wc -l) + $(ls site2/img | wc -l) of $(wc -l < images.txt) images; $(grep -c FAILED failed.txt || true) failed"
-          # point odd-id image links at the second site
+          # Two feed files (Cloudflare Pages rejects any file over 25 MiB):
+          #   feed.tsv  = every product except Comfort Colors (unchanged data source in Merchant Center / Pinterest)
+          #   feed2.tsv = Comfort Colors products (product_type contains "Comfort Colors"), a second data source
+          # Three image sites (Cloudflare Pages allows 20,000 files per site):
+          #   Comfort Colors images -> popcorn-images-3
+          #   other ids ending in an even digit -> popcorn-images, odd digit -> popcorn-images-2
+          mkdir -p site/img site2/img site3/img
           python3 - <<'PY'
           import re
-          # Cloudflare Pages rejects files over 25 MiB. The product pages keep their full
-          # descriptions; the feed copy drops two sentences that repeat on every row
-          # (the "Also comes as ..." line and the made-to-order returns line, which
-          # Merchant Center already has as the account's return policy).
+          # The product pages keep their full descriptions; the feed copy drops two sentences that
+          # repeat on every row (the "Also comes as ..." line and the made-to-order returns line,
+          # which Merchant Center already has as the account's return policy).
           also = re.compile(r'\s*Also comes as a classic tee[^.]*\.')
           ret = re.compile(r"\s*Printed just for you:.*?refund it\.")
-          out = []
-          for n, line in enumerate(open('feed.tsv', encoding='utf-8')):
-              line = re.sub(r'https://popcorn-images\.pages\.dev/img/(\d*[13579])\.jpg', r'https://popcorn-images-2.pages.dev/img/\1.jpg', line)
-              if n:
-                  cols = line.rstrip('\n').split('\t')
-                  if len(cols) > 2:
-                      cols[2] = ret.sub('', also.sub('', cols[2])).strip()
-                  line = '\t'.join(cols) + '\n'
-              out.append(line)
-          open('site/feed.tsv', 'w', encoding='utf-8').writelines(out)
+          IMG = re.compile(r'https://popcorn-images(?:-[23])?\.pages\.dev/img/(\d+)\.jpg')
+          lines = open('feed.tsv', encoding='utf-8').read().split('\n')
+          head, rows = lines[0], [l for l in lines[1:] if l.strip()]
+          ptype = head.split('\t').index('product_type') if 'product_type' in head.split('\t') else 11
+          f1, f2, cc = [head + '\n'], [head + '\n'], set()
+          def site_for(i):
+              return 'popcorn-images-3' if i in cc else ('popcorn-images-2' if i[-1] in '13579' else 'popcorn-images')
+          parsed = []
+          for l in rows:
+              cols = l.split('\t')
+              is_cc = len(cols) > ptype and 'Comfort Colors' in cols[ptype]
+              if is_cc: cc.add(cols[0])
+              parsed.append((cols, is_cc))
+          for cols, is_cc in parsed:
+              if len(cols) > 2:
+                  cols[2] = ret.sub('', also.sub('', cols[2])).strip()
+              line = IMG.sub(lambda m: f'https://{site_for(m.group(1))}.pages.dev/img/{m.group(1)}.jpg', '\t'.join(cols)) + '\n'
+              (f2 if is_cc else f1).append(line)
+          open('site/feed.tsv', 'w', encoding='utf-8').writelines(f1)
+          open('site/feed2.tsv', 'w', encoding='utf-8').writelines(f2)
+          with open('dl.txt', 'w') as out:
+              for l in open('images.txt'):
+                  p = l.split()
+                  if len(p) == 2:
+                      d = {'popcorn-images': 'site', 'popcorn-images-2': 'site2', 'popcorn-images-3': 'site3'}[site_for(p[0])]
+                      out.write(f'{d} {p[0]} {p[1]}\n')
+          print(f'feed.tsv {len(f1)-1} rows, feed2.tsv {len(f2)-1} rows, comfort colors ids {len(cc)}')
           PY
-          size=$(stat -c %s site/feed.tsv)
-          echo "site/feed.tsv: $((size/1048576)) MiB, $(wc -l < site/feed.tsv) lines"
-          if [ "$size" -gt 26000000 ]; then echo "::error::feed.tsv is over Cloudflare's 25 MiB file limit; split or shorten the feed"; exit 1; fi
-          if [ "$size" -gt 23000000 ]; then echo "::warning::feed.tsv is $((size/1048576)) MiB, close to Cloudflare's 25 MiB limit"; fi
-          grep -c 'popcorn-images-2.pages.dev' site/feed.tsv || true
+          for f in site/feed.tsv site/feed2.tsv; do
+            size=$(stat -c %s $f)
+            echo "$f: $((size/1048576)) MiB, $(wc -l < $f) lines"
+            if [ "$size" -gt 26000000 ]; then echo "::error::$f is over Cloudflare's 25 MiB file limit; split or shorten the feed"; exit 1; fi
+            if [ "$size" -gt 23000000 ]; then echo "::warning::$f is $((size/1048576)) MiB, close to Cloudflare's 25 MiB limit"; fi
+          done
+      - name: Download images
+        run: |
+          cat dl.txt | xargs -P 8 -n 3 sh -c 'curl -sSfL --retry 3 -o "$0/img/$1.jpg" "$2" || echo "FAILED $1"' | tee failed.txt
+          echo "Downloaded $(ls site/img | wc -l) + $(ls site2/img | wc -l) + $(ls site3/img | wc -l) of $(wc -l < images.txt) images; $(grep -c FAILED failed.txt || true) failed"
+          for d in site site2 site3; do
+            n=$(ls $d/img | wc -l)
+            if [ "$n" -gt 19500 ]; then echo "::error::$d has $n images; Cloudflare Pages allows 20,000 files per site"; exit 1; fi
+            if [ "$n" -gt 18000 ]; then echo "::warning::$d has $n images, close to the 20,000-file limit"; fi
+          done
           printf 'User-agent: *\nAllow: /\n' > site/robots.txt
-          cp site/robots.txt site2/robots.txt
           echo '<p>Popcorn Prints images</p>' > site/index.html
-          cp site/index.html site2/index.html
-          du -sh site site2
+          for d in site2 site3; do cp site/robots.txt site/index.html $d/; done
+          du -sh site site2 site3
       - name: Deploy to Cloudflare Pages
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
@@ -67,7 +93,7 @@ jobs:
         run: |
           set +e
           rc=0
-          for pair in "site popcorn-images" "site2 popcorn-images-2"; do
+          for pair in "site popcorn-images" "site2 popcorn-images-2" "site3 popcorn-images-3"; do
             set -- $pair
             npx --yes wrangler@4 pages project create $2 --production-branch main > create.log 2>&1
             echo "::notice::$2 project create: $(tail -c 300 create.log | tr '\n' ' ')"
@@ -79,7 +105,7 @@ jobs:
       - name: Keep the 50-image GitHub test site
         run: |
           mkdir -p gh/img
-          while read -r id; do cp "site/img/$id.jpg" gh/img/ 2>/dev/null || cp "site2/img/$id.jpg" gh/img/ 2>/dev/null || echo "missing $id"; done < test_ids.txt
+          while read -r id; do cp "site/img/$id.jpg" gh/img/ 2>/dev/null || cp "site2/img/$id.jpg" gh/img/ 2>/dev/null || cp "site3/img/$id.jpg" gh/img/ 2>/dev/null || echo "missing $id"; done < test_ids.txt
           cp site/robots.txt site/index.html gh/
       - uses: actions/upload-pages-artifact@v3
         with:
