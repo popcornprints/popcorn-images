@@ -1,0 +1,25 @@
+name: Crop test
+on:
+  push:
+    branches: [croptest]
+    paths: [croptest/ids.txt, tools/crop.py]
+permissions:
+  contents: write
+jobs:
+  crop:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: pip install pillow numpy scipy
+      - name: Download and crop
+        run: |
+          mkdir -p croptest/orig croptest/crop
+          gunzip -c images.txt.gz > /tmp/images.txt
+          while read id; do
+            url=$(grep "^$id " /tmp/images.txt | cut -d' ' -f2)
+            [ -f croptest/orig/$id.jpg ] || curl -sfL -o croptest/orig/$id.jpg "$url"
+            echo "$id $(python tools/crop.py croptest/orig/$id.jpg croptest/crop/$id.jpg)"
+          done < croptest/ids.txt | tee croptest/log.txt
+      - run: |
+          git config user.name "crop-bot"; git config user.email "crop-bot@users.noreply.github.com"
+          git add croptest; git commit -m "Crop test results [skip ci]" || true; git push
