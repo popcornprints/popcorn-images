@@ -56,8 +56,8 @@ jobs:
               if len(cols) > 2:
                   cols[2] = ret.sub('', also.sub('', cols[2])).strip()
               # Main image = close-up of the print (<id>-c.jpg, made in the "Crop images" step).
-              # Comfort Colors keeps the full mockup until its crop window is checked.
-              line = IMG.sub(lambda m: f'https://{site_for(m.group(1))}.pages.dev/img/{m.group(1)}{"" if is_cc else "-c"}.jpg', '\t'.join(cols)) + '\n'
+              # Comfort Colors too (crop window checked on 13 Comfort Colors mockups, Dec 3, 2026).
+              line = IMG.sub(lambda m: f'https://{site_for(m.group(1))}.pages.dev/img/{m.group(1)}-c.jpg', '\t'.join(cols)) + '\n'
               (f2 if is_cc else f1).append(line)
           open('site/feed.tsv', 'w', encoding='utf-8').writelines(f1)
           open('site/feed2.tsv', 'w', encoding='utf-8').writelines(f2)
@@ -92,10 +92,10 @@ jobs:
         run: |
           # Printify's flat-lay mockup makes the design hard to see, so the feed's main image is a
           # square close-up of the print area (tools/crop.py; checked on classic, soft tee, long sleeve
-          # and zip hoodie mockups, Dec 2, 2026). site3 (Comfort Colors) is left as is for now.
+          # and zip hoodie mockups, Dec 2, 2026; Comfort Colors mockups on site3, Dec 3, 2026).
           pip install --quiet pillow numpy scipy
-          python3 tools/crop.py --dir site/img site2/img
-          du -sh site site2
+          python3 tools/crop.py --dir site/img site2/img site3/img
+          du -sh site site2 site3
       - name: Deploy to Cloudflare Pages
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
@@ -115,7 +115,7 @@ jobs:
       - name: Keep the 50-image GitHub test site
         run: |
           mkdir -p gh/img
-          while read -r id; do cp "site/img/$id-c.jpg" gh/img/ 2>/dev/null || cp "site2/img/$id-c.jpg" gh/img/ 2>/dev/null || cp "site3/img/$id.jpg" gh/img/ 2>/dev/null || echo "missing $id"; done < test_ids.txt
+          while read -r id; do cp "site/img/$id-c.jpg" gh/img/ 2>/dev/null || cp "site2/img/$id-c.jpg" gh/img/ 2>/dev/null || cp "site3/img/$id-c.jpg" gh/img/ 2>/dev/null || echo "missing $id"; done < test_ids.txt
           cp site/robots.txt site/index.html gh/
       - uses: actions/upload-pages-artifact@v3
         with:
