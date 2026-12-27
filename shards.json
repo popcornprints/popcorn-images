@@ -1,0 +1,6 @@
+{
+ "site_cap": 19000,
+ "feed_cap_bytes": 22000000,
+ "sites": [{"name": "popcorn-images-4", "first_id": 0}],
+ "feeds": [{"name": "feed3.tsv", "first_id": 0}]
+}
