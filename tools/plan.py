@@ -112,7 +112,8 @@ with open('dl.txt', 'w') as o:
 open('sites.txt', 'w').write(''.join(f'{dir_of(s)} {s}\n' for s in all_sites))
 open('feeds.txt', 'w').write(''.join(f + '\n' for f in all_feeds))
 open('new_feeds.txt', 'w').write(''.join(f + '\n' for f in started_feeds))
-json.dump(shards, open(shards_path, 'w'), indent=1)
+if started_sites or started_feeds:
+    json.dump(shards, open(shards_path, 'w'), indent=1)
 
 per_feed = {f: len(ls) - 1 for f, ls in out.items()}
 per_site = {}
